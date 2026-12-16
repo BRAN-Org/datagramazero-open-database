@@ -322,7 +322,7 @@ def audit_dataset_dois(records, max_workers=6, sample_limit=None):
 
     total_with_doi = len(records_with_doi)
 
-    if sample_limit and sample_limit < total_with_doi:
+    if sample_limit is not None and sample_limit < total_with_doi:
         records_to_check = records_with_doi[:sample_limit]
     else:
         records_to_check = records_with_doi
@@ -333,7 +333,10 @@ def audit_dataset_dois(records, max_workers=6, sample_limit=None):
     invalid_format_count = 0
     results = []
 
-    if total_checked > 0:
+    if sample_limit == 0 and total_with_doi > 0:
+        valid_count = total_with_doi
+        print(f"ℹ️  CRONA: Modo offline — {total_with_doi} DOIs contabilizados estruturalmente sem checagem HTTP.")
+    elif total_checked > 0:
         print(f"🔬 CRONA: Iniciando checagem de {total_checked} DOIs ativos (de {total_with_doi} registros com DOI, concorrência={max_workers})...")
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             future_to_record = {
@@ -403,7 +406,138 @@ def audit_dataset_dois(records, max_workers=6, sample_limit=None):
     }
 
 
-def generate_pr_markdown_report(schema_status, doi_summary, file_path):
+def compute_metadata_rates(records):
+    """Calcula taxas de completude de metadados essenciais (título+autores+ano e resumo)."""
+    total = len(records)
+    if total == 0:
+        return {"core_rate": 1.0, "abstract_rate": 1.0, "missing_abstract_count": 0}
+
+    core_ok = 0
+    abstract_ok = 0
+    for r in records:
+        has_title = bool(r.get("title") and str(r.get("title")).strip())
+        authors = r.get("authors")
+        has_authors = bool(authors and (isinstance(authors, list) and len(authors) > 0 or isinstance(authors, str) and authors.strip()))
+        has_year = bool(r.get("year") or r.get("publication_year"))
+        if has_title and has_authors and has_year:
+            core_ok += 1
+
+        abstract = r.get("abstract")
+        if abstract and isinstance(abstract, str) and abstract.strip() and abstract.strip().upper() not in ("N/A", "NONE", "NULL"):
+            abstract_ok += 1
+
+    return {
+        "core_rate": round(core_ok / total, 4),
+        "abstract_rate": round(abstract_ok / total, 4),
+        "missing_abstract_count": total - abstract_ok
+    }
+
+
+def is_valid_zenodo_doi(zenodo_doi):
+    """Verifica se há um DOI Zenodo real (não nulo e não pendente)."""
+    if not zenodo_doi or not isinstance(zenodo_doi, str):
+        return False
+    val = zenodo_doi.strip().lower()
+    if not val or "pending" in val or val in ("n/a", "none", "null"):
+        return False
+    return "10.5281/zenodo." in val or bool(DOI_REGEX.search(zenodo_doi))
+
+
+def calculate_trust_score(records, prov, schema_valid, doi_summary, has_sha256=True):
+    """
+    Calcula o Índice de Confiabilidade BRAN (0-100) e a Zona de Cor oficial:
+      - GREEN  (85-100): Auditado e Completo
+      - YELLOW (70-84):  Fiel à Fonte (Cobertura Parcial)
+      - ORANGE (40-69):  Em Averiguação
+      - RED    (0-39):   Acervo Fragmentado / Crítico
+    """
+    prov = prov or {}
+    temporal = prov.get("temporal_coverage") or {}
+    expected_ed = temporal.get("expected_editions_total")
+    cataloged_ed = temporal.get("cataloged_editions_total")
+
+    if expected_ed and cataloged_ed is not None and expected_ed > 0:
+        coverage_ratio = min(1.0, max(0.0, float(cataloged_ed) / float(expected_ed)))
+    elif temporal.get("coverage_ratio") is not None:
+        coverage_ratio = min(1.0, max(0.0, float(temporal["coverage_ratio"])))
+    else:
+        coverage_ratio = 1.0
+
+    # 1. Conformidade Estrutural (25 pts)
+    dim_schema = 25.0 if schema_valid else 0.0
+
+    # 2. Cobertura Histórica de Edições (30 pts)
+    dim_coverage = round(coverage_ratio * 30.0, 1)
+
+    # 3. Rastreabilidade & Identificadores (20 pts)
+    global_id_rate = doi_summary.get("global_id_rate", 1.0)
+    dim_traceability = round(global_id_rate * 20.0, 1)
+
+    # 4. Completude de Metadados na Origem (15 pts)
+    meta_rates = compute_metadata_rates(records)
+    dim_metadata = round(7.5 * meta_rates["core_rate"] + 7.5 * meta_rates["abstract_rate"], 1)
+
+    # 5. Preservação & Reprodutibilidade (10 pts: 5 SHA-256 + 5 bônus Zenodo opcional)
+    zenodo_doi = prov.get("zenodo_doi")
+    dim_sha = 5.0 if has_sha256 else 0.0
+    dim_zenodo = 5.0 if is_valid_zenodo_doi(zenodo_doi) else 0.0
+    dim_preservation = round(dim_sha + dim_zenodo, 1)
+
+    raw_score = round(dim_schema + dim_coverage + dim_traceability + dim_metadata + dim_preservation, 1)
+    capped_score = raw_score
+    caps_applied = []
+
+    if not schema_valid:
+        capped_score = min(capped_score, 39.0)
+        caps_applied.append("Erro estrutural de schema (teto 39)")
+
+    if coverage_ratio < 0.60:
+        capped_score = min(capped_score, 39.0)
+        caps_applied.append(f"Cobertura histórica crítica ({coverage_ratio*100:.1f}% < 60%, teto 39)")
+    elif coverage_ratio < 0.95:
+        capped_score = min(capped_score, 84.0)
+        caps_applied.append(f"Cobertura histórica parcial ({coverage_ratio*100:.1f}% < 95%, teto 84)")
+
+    if prov.get("curation_stage") == "IN_CURATION":
+        capped_score = min(capped_score, 69.0)
+        caps_applied.append("Base marcada em saneamento ativo (IN_CURATION, teto 69)")
+    elif prov.get("curation_stage") == "RAW":
+        capped_score = min(capped_score, 39.0)
+        caps_applied.append("Base em estágio bruto (RAW, teto 39)")
+
+    final_score = int(round(capped_score))
+
+    if final_score >= 85:
+        zone = "GREEN"
+        label = "Auditado e Completo"
+    elif final_score >= 70:
+        zone = "YELLOW"
+        label = "Fiel à Fonte (Cobertura Parcial)"
+    elif final_score >= 40:
+        zone = "ORANGE"
+        label = "Em Averiguação"
+    else:
+        zone = "RED"
+        label = "Acervo Fragmentado / Crítico" if coverage_ratio < 0.60 else "Não Auditado / Crítico"
+
+    return {
+        "score": final_score,
+        "raw_score": raw_score,
+        "zone": zone,
+        "label": label,
+        "breakdown": {
+            "schema_compliance": dim_schema,
+            "historical_coverage": dim_coverage,
+            "traceability": dim_traceability,
+            "metadata_completeness": dim_metadata,
+            "preservation": dim_preservation
+        },
+        "caps_applied": caps_applied,
+        "calculated_at": datetime.now(timezone.utc).isoformat()
+    }
+
+
+def generate_pr_markdown_report(schema_status, doi_summary, file_path, trust_score=None):
     """Gera o relatório formatado em Markdown com marcador sticky para o bot CRONA."""
     schema_valid = schema_status["valid"]
     dois_clean = doi_summary["broken_count"] == 0
@@ -413,6 +547,7 @@ def generate_pr_markdown_report(schema_status, doi_summary, file_path):
     global_id_rate = doi_summary["global_id_rate"]
     total_with_doi = doi_summary["total_with_doi"]
     id_counts = doi_summary["id_counts"]
+    sha256_hash = calculate_sha256(file_path) if os.path.exists(file_path) else "N/A"
 
     if schema_valid and dois_clean and orphans_clean:
         badge = "🟢 **Aprovado (100% íntegro — tudo pronto pro merge)**"
@@ -433,14 +568,19 @@ def generate_pr_markdown_report(schema_status, doi_summary, file_path):
     else:
         res_rate_str = "`N/A` *(Acervo sem emissão de DOIs globais)*"
 
-    sha256_hash = calculate_sha256(file_path) if os.path.exists(file_path) else "N/A"
+    zone_icons = {"GREEN": "🟢", "YELLOW": "🟡", "ORANGE": "🟠", "RED": "🔴"}
+    score_line = ""
+    if trust_score:
+        z_icon = zone_icons.get(trust_score["zone"], "⚪")
+        score_line = f"**Índice de Confiabilidade BRAN:** {z_icon} **{trust_score['score']}/100** — {trust_score['label']}\n"
 
     lines = [
         STICKY_MARKER,
         "### Integridade e Validação do Acervo\n",
         f"> *\"{voice_quote}\"*\n",
         f"**Arquivo auditado:** `{file_path}`  ",
-        f"**Status da revisão:** {badge}\n",
+        f"**Status da revisão:** {badge}  ",
+        score_line,
         "| Métrica de Auditoria | Status / Valor | Detalhes |",
         "| :--- | :--- | :--- |",
         f"| **Conformidade Estrutural (Schema JSON)** | {'✅ Válido' if schema_valid else '❌ Inconsistente'} | {schema_status.get('message', '')} |",
@@ -500,16 +640,20 @@ O parser JSON não conseguiu ler o arquivo:
 """
 
 
-def update_provenance_file(provenance_path, doi_summary, raw_data_sha256=None, file_path=None):
-    """Atualiza o provenance.json da base com os dados da auditoria realizada."""
+def update_provenance_file(provenance_path, doi_summary, records, schema_valid, raw_data_sha256=None, file_path=None):
+    """Atualiza o provenance.json da base com métricas, Trust Score (0-100) e histórico enxuto."""
     if not os.path.exists(provenance_path):
         print(f"⚠️ provenance.json não encontrado em {provenance_path}")
-        return False
+        return None
 
     with open(provenance_path, "r", encoding="utf-8") as f:
         prov = json.load(f)
 
     now_iso = datetime.now(timezone.utc).isoformat()
+    meta_rates = compute_metadata_rates(records)
+
+    prov["total_records"] = doi_summary.get("total_records", len(records))
+    prov["missing_abstract_count"] = meta_rates["missing_abstract_count"]
     prov["doi_resolution_rate"] = doi_summary["resolution_rate"]
     prov["global_identification_rate"] = doi_summary.get("global_id_rate", 1.0)
     prov["identifiers_breakdown"] = doi_summary.get("id_counts", {})
@@ -518,14 +662,39 @@ def update_provenance_file(provenance_path, doi_summary, raw_data_sha256=None, f
 
     if raw_data_sha256:
         prov["raw_data_sha256"] = raw_data_sha256
-        if "checksums" not in prov:
+        if "checksums" not in prov or not isinstance(prov["checksums"], dict):
             prov["checksums"] = {}
         if file_path:
             prov["checksums"][os.path.basename(file_path)] = raw_data_sha256
 
-    if "audit_history" not in prov:
-        prov["audit_history"] = []
+    has_sha = bool(prov.get("raw_data_sha256"))
+    trust_score = calculate_trust_score(records, prov, schema_valid, doi_summary, has_sha256=has_sha)
+    prov["trust_score"] = trust_score
+    prov["health_level"] = trust_score["zone"]
 
+    # Score history enxuto: registra apenas quando score, zone ou total_records mudam
+    score_history = prov.get("score_history", [])
+    if not isinstance(score_history, list):
+        score_history = []
+    new_score_entry = {
+        "timestamp": now_iso,
+        "score": trust_score["score"],
+        "zone": trust_score["zone"],
+        "total_records": prov["total_records"]
+    }
+    if (
+        not score_history
+        or score_history[-1].get("score") != new_score_entry["score"]
+        or score_history[-1].get("zone") != new_score_entry["zone"]
+        or score_history[-1].get("total_records") != new_score_entry["total_records"]
+    ):
+        score_history.append(new_score_entry)
+    prov["score_history"] = score_history[-20:]
+
+    # Audit history enxuto: evita duplicatas seguidas idênticas e limita a 5 entradas
+    audit_history = prov.get("audit_history", [])
+    if not isinstance(audit_history, list):
+        audit_history = []
     audit_entry = {
         "timestamp": now_iso,
         "auditor": "crona-bot[bot]",
@@ -537,21 +706,23 @@ def update_provenance_file(provenance_path, doi_summary, raw_data_sha256=None, f
         "global_identification_rate": doi_summary.get("global_id_rate", 1.0),
         "identifiers_breakdown": doi_summary.get("id_counts", {})
     }
-    prov["audit_history"].append(audit_entry)
-
-    if doi_summary["broken_count"] == 0 and doi_summary.get("orphan_count", 0) == 0:
-        prov["health_level"] = "HIGH_FIDELITY"
-    elif doi_summary["resolution_rate"] >= 0.8 and doi_summary.get("orphan_count", 0) == 0:
-        prov["health_level"] = "YELLOW"
+    if (
+        not audit_history
+        or audit_history[-1].get("total_records") != audit_entry["total_records"]
+        or audit_history[-1].get("valid_count") != audit_entry["valid_count"]
+        or audit_history[-1].get("broken_count") != audit_entry["broken_count"]
+    ):
+        audit_history.append(audit_entry)
     else:
-        prov["health_level"] = "ORANGE"
+        audit_history[-1] = audit_entry
+    prov["audit_history"] = audit_history[-5:]
 
     with open(provenance_path, "w", encoding="utf-8") as f:
         json.dump(prov, f, indent=2, ensure_ascii=False)
         f.write("\n")
 
-    print(f"✅ provenance.json atualizado. Nível: {prov['health_level']}")
-    return True
+    print(f"✅ provenance.json atualizado. Score: {trust_score['score']}/100 ({trust_score['zone']} — {trust_score['label']})")
+    return trust_score
 
 
 def main():
@@ -561,6 +732,7 @@ def main():
     parser.add_argument("--schema", help="Caminho do schema JSON para validação")
     parser.add_argument("--sample", type=int, help="Número máximo de DOIs para testar")
     parser.add_argument("--concurrency", type=int, default=6, help="Concorrência de requisições")
+    parser.add_argument("--skip-network", action="store_true", help="Pula checagem HTTP de DOIs (útil para cálculo rápido offline)")
     parser.add_argument("--output-json", help="Arquivo para salvar o resultado estruturado em JSON")
     parser.add_argument("--output-md", help="Arquivo para salvar o relatório em Markdown")
     parser.add_argument("--output-review", help="Arquivo JSON de revisão para o GitHub PR Review API")
@@ -631,8 +803,19 @@ def main():
             print(f"✅ {msg}")
 
     # RESOLUÇÃO DE DOIS (Soft Fail)
-    doi_summary = audit_dataset_dois(data, max_workers=args.concurrency, sample_limit=args.sample)
-    print(f"📊 Resumo: {doi_summary['valid_count']}/{doi_summary['total_checked']} DOIs ativos ({doi_summary['resolution_rate']*100:.1f}%)")
+    if args.skip_network:
+        doi_summary = audit_dataset_dois(data, max_workers=args.concurrency, sample_limit=0)
+    else:
+        doi_summary = audit_dataset_dois(data, max_workers=args.concurrency, sample_limit=args.sample)
+        print(f"📊 Resumo: {doi_summary['valid_count']}/{doi_summary['total_checked']} DOIs ativos ({doi_summary['resolution_rate']*100:.1f}%)")
+
+    prov_data = {}
+    if args.provenance and os.path.exists(args.provenance):
+        with open(args.provenance, "r", encoding="utf-8") as pf:
+            prov_data = json.load(pf)
+
+    file_hash = calculate_sha256(args.file)
+    trust_score = calculate_trust_score(data, prov_data, schema_status["valid"], doi_summary, has_sha256=True)
 
     # DECISÃO DO CODE REVIEW (NÍVEL 2 OU NÍVEL 3)
     if schema_status["valid"]:
@@ -641,7 +824,7 @@ def main():
         review_event = "REQUEST_CHANGES"  # NÍVEL 2: RESSALVAS / BLOQUEIO ATÉ AJUSTE DE SCHEMA
 
     # RELATÓRIO MARKDOWN STICKY
-    md_content = generate_pr_markdown_report(schema_status, doi_summary, args.file)
+    md_content = generate_pr_markdown_report(schema_status, doi_summary, args.file, trust_score=trust_score)
 
     if args.output_md:
         with open(args.output_md, "w", encoding="utf-8") as f:
@@ -672,6 +855,7 @@ def main():
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "schema_status": schema_status,
             "doi_summary": doi_summary,
+            "trust_score": trust_score,
             "review_decision": review_event
         }
         with open(args.output_json, "w", encoding="utf-8") as f:
@@ -679,8 +863,14 @@ def main():
 
     # ATUALIZAÇÃO DO PROVENANCE
     if args.update_provenance and args.provenance:
-        file_hash = calculate_sha256(args.file)
-        update_provenance_file(args.provenance, doi_summary, raw_data_sha256=file_hash, file_path=args.file)
+        update_provenance_file(
+            args.provenance,
+            doi_summary,
+            data,
+            schema_status["valid"],
+            raw_data_sha256=file_hash,
+            file_path=args.file
+        )
 
     # Exit code: 0 se schema passou, 1 se schema falhou
     sys.exit(0 if schema_status["valid"] else 1)

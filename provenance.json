@@ -5,8 +5,8 @@
   "scraped_at": "2026-10-16T12:12:36Z",
   "extractor_name": "dgz_harvester_v1",
   "extractor_version": "2.0.0",
-  "raw_data_sha256": "b0d2442eee51374e1dabce14a5b489fc9d045409ba35d1e81823e96a95df30a0",
-  "health_level": "HIGH_FIDELITY",
+  "raw_data_sha256": "9b4cfa44e652fc7590af3699b9117d47b65b6bf2f9a89e5018b284031e460b6c",
+  "health_level": "GREEN",
   "total_records": 487,
   "missing_doi_count": 487,
   "missing_abstract_count": 2,
@@ -24,7 +24,7 @@
     "PERMALINK_URI": 0,
     "ORPHAN_UNIDENTIFIED": 0
   },
-  "last_audit_at": "2026-10-30T19:34:33.700898+00:00",
+  "last_audit_at": "2026-12-16T12:05:09.821189+00:00",
   "audit_history": [
     {
       "timestamp": "2026-10-30T19:24:32.690882+00:00",
@@ -48,7 +48,7 @@
       }
     },
     {
-      "timestamp": "2026-10-30T19:34:33.700898+00:00",
+      "timestamp": "2026-12-16T12:05:09.821189+00:00",
       "auditor": "crona-bot[bot]",
       "total_records": 487,
       "total_checked": 0,
@@ -69,10 +69,63 @@
       }
     }
   ],
-  "last_audited_at": "2026-11-09T13:27:28.679236+00:00",
+  "last_audited_at": "2026-12-16T12:05:09.821189+00:00",
   "checksums": {
-    "datagramazero_articles.json": "b0d2442eee51374e1dabce14a5b489fc9d045409ba35d1e81823e96a95df30a0",
+    "datagramazero_articles.json": "9b4cfa44e652fc7590af3699b9117d47b65b6bf2f9a89e5018b284031e460b6c",
     "datagramazero_articles.csv": "c2e69058cc7d2e4c5e368f88d6e9e7d87c699ae957eb3772f49b7799e2914821",
     "datagramazero_articles.sqlite": "cc58cd7c273e55d5c7f75c94ff00081cf31db21715f918a3325c68784451effa"
-  }
+  },
+  "zenodo_doi": "10.5281/zenodo.23593504",
+  "curation_stage": "AUDITED",
+  "temporal_coverage": {
+    "span": "1999–2015",
+    "cadence": "journal",
+    "expected_editions_total": 17,
+    "cataloged_editions_total": 17,
+    "coverage_ratio": 1.0,
+    "cataloged_years": [
+      1999,
+      2000,
+      2001,
+      2002,
+      2003,
+      2004,
+      2005,
+      2006,
+      2007,
+      2008,
+      2009,
+      2010,
+      2011,
+      2012,
+      2013,
+      2014,
+      2015
+    ],
+    "no_event_years": [],
+    "missing_editions": []
+  },
+  "trust_score": {
+    "score": 100,
+    "raw_score": 100.0,
+    "zone": "GREEN",
+    "label": "Auditado e Completo",
+    "breakdown": {
+      "schema_compliance": 25.0,
+      "historical_coverage": 30.0,
+      "traceability": 20.0,
+      "metadata_completeness": 15.0,
+      "preservation": 10.0
+    },
+    "caps_applied": [],
+    "calculated_at": "2026-12-16T12:05:09.826036+00:00"
+  },
+  "score_history": [
+    {
+      "timestamp": "2026-12-16T12:05:09.821189+00:00",
+      "score": 100,
+      "zone": "GREEN",
+      "total_records": 487
+    }
+  ]
 }

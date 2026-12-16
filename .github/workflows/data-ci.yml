@@ -132,11 +132,17 @@ jobs:
               core.setFailed("Inconsistências no dataset ou violação de schema detectadas pela CRONA.");
             }
 
-      # 2. Recompilação de Formatos Derivados e Hashes no Push na Main
+      # 2. Recompilação de Formatos Derivados, Hashes e Trust Score no Push na Main
       - name: Compilar Dataset e Atualizar Hashes (Push / Dispatch)
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: |
           python3 scripts/build_dataset.py "${{ steps.find-data.outputs.target_file }}"
+          python3 scripts/crona_audit_engine.py \
+            --file "${{ steps.find-data.outputs.target_file }}" \
+            --schema schemas/article.v1.schema.json \
+            --provenance provenance.json \
+            --skip-network \
+            --update-provenance || true
 
       - name: Comitar Proveniência Atualizada
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -152,18 +158,23 @@ jobs:
             git push "https://x-access-token:${{ steps.auth.outputs.token }}@github.com/${{ github.repository }}.git" HEAD:${{ github.ref_name }} || echo "Push ignorado devido a branch protection. Por favor, utilize Pull Request."
           fi
 
-      # 3. Sincronização e Upload no Zenodo em Release CalVer
-      - name: Sincronizar Pacote no Zenodo (Release CalVer)
+      # 3. Sincronização Opcional no Zenodo em Release CalVer (Não Bloqueante)
+      - name: Sincronizar Pacote no Zenodo (Opcional / Release CalVer)
         if: github.event_name == 'release' || inputs.sync_zenodo == true
+        continue-on-error: true
         env:
           ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
         run: |
+          if [ -z "$ZENODO_TOKEN" ]; then
+            echo "ℹ️ ZENODO_TOKEN não configurado neste repositório. Release mantida sem upload automático ao Zenodo."
+            exit 0
+          fi
           TAG_NAME="${{ github.event.release.tag_name || github.ref_name }}"
-          echo "Iniciando upload de pacote para Zenodo sob a tag $TAG_NAME..."
+          echo "Iniciando upload opcional de pacote para Zenodo sob a tag $TAG_NAME..."
           python3 scripts/crona_zenodo_sync.py \
             --file "${{ steps.find-data.outputs.target_file }}" \
             --tag "$TAG_NAME" \
-            --upload
+            --upload || echo "⚠️ Sincronização com Zenodo não concluída neste momento (não bloqueante)."
 
       - name: Comitar Registro de Upload Zenodo
         if: github.event_name == 'release' || inputs.sync_zenodo == true
