@@ -24,7 +24,7 @@
     "PERMALINK_URI": 0,
     "ORPHAN_UNIDENTIFIED": 0
   },
-  "last_audit_at": "2026-12-16T12:05:09.821189+00:00",
+  "last_audit_at": "2026-12-16T12:29:11.899098+00:00",
   "audit_history": [
     {
       "timestamp": "2026-10-30T19:24:32.690882+00:00",
@@ -48,7 +48,7 @@
       }
     },
     {
-      "timestamp": "2026-12-16T12:05:09.821189+00:00",
+      "timestamp": "2026-12-16T12:29:11.899098+00:00",
       "auditor": "crona-bot[bot]",
       "total_records": 487,
       "total_checked": 0,
@@ -69,7 +69,7 @@
       }
     }
   ],
-  "last_audited_at": "2026-12-16T12:05:09.821189+00:00",
+  "last_audited_at": "2026-12-16T12:29:11.899098+00:00",
   "checksums": {
     "datagramazero_articles.json": "9b4cfa44e652fc7590af3699b9117d47b65b6bf2f9a89e5018b284031e460b6c",
     "datagramazero_articles.csv": "c2e69058cc7d2e4c5e368f88d6e9e7d87c699ae957eb3772f49b7799e2914821",
@@ -105,21 +105,6 @@
     "no_event_years": [],
     "missing_editions": []
   },
-  "trust_score": {
-    "score": 100,
-    "raw_score": 100.0,
-    "zone": "GREEN",
-    "label": "Auditado e Completo",
-    "breakdown": {
-      "schema_compliance": 25.0,
-      "historical_coverage": 30.0,
-      "traceability": 20.0,
-      "metadata_completeness": 15.0,
-      "preservation": 10.0
-    },
-    "caps_applied": [],
-    "calculated_at": "2026-12-16T12:05:09.826036+00:00"
-  },
   "score_history": [
     {
       "timestamp": "2026-12-16T12:05:09.821189+00:00",
@@ -127,5 +112,30 @@
       "zone": "GREEN",
       "total_records": 487
     }
-  ]
+  ],
+  "quality_diagnostics": {
+    "duplicate_ids_count": 0,
+    "empty_authors_count": 0,
+    "bad_encoding_count": 0,
+    "format_parity_ok": true,
+    "fts5_ok": true,
+    "pdf_coverage_rate": 1.0,
+    "url_or_pdf_coverage_rate": 1.0,
+    "abstract_coverage_rate": 0.9959
+  },
+  "maturity_score": {
+    "score": 100,
+    "raw_score": 100.0,
+    "zone": "GREEN",
+    "label": "Completo e Auditado",
+    "breakdown": {
+      "schema_and_uniqueness": 25.0,
+      "format_parity_and_hashes": 10.0,
+      "traceability_and_access": 20.0,
+      "bibliographic_completeness": 15.0,
+      "historical_coverage": 30.0
+    },
+    "caps_applied": [],
+    "calculated_at": "2026-12-16T12:29:11.954141+00:00"
+  }
 }
