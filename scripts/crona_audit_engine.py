@@ -641,7 +641,7 @@ def calculate_maturity_score(records, prov, schema_valid, doi_summary, has_sha25
     return maturity, diagnostics, diag["missing_abstract_count"]
 
 
-def generate_pr_markdown_report(schema_status, doi_summary, file_path, maturity_score=None):
+def generate_pr_markdown_report(schema_status, doi_summary, file_path, maturity_score=None, mention_user="GabrielBaiano"):
     """Gera o relatório formatado em Markdown com marcador sticky para o bot CRONA."""
     schema_valid = schema_status["valid"]
     dois_clean = doi_summary["broken_count"] == 0
@@ -718,11 +718,15 @@ def generate_pr_markdown_report(schema_status, doi_summary, file_path, maturity_
     elif id_counts.get('ORPHAN_UNIDENTIFIED', 0) == 0 and total_with_doi == 0:
         lines.append(f"> **Nota de Preservação:** Este acervo utiliza identificadores canônicos determinísticos (`{identified_count}` registros identificados via OJS ID, Slugs de Acervo ou Handles). Os links diretos e textos completos foram preservados.")
 
+    if mention_user:
+        lines.append(f"\n---\ncc @{mention_user}")
+
     return "\n".join(lines)
 
 
-def generate_fatal_error_report(file_path, err_msg):
+def generate_fatal_error_report(file_path, err_msg, mention_user="GabrielBaiano"):
     """Gera relatório quando o arquivo JSON nem sequer parseia (Nível 1)."""
+    mention_line = f"\n---\ncc @{mention_user}\n" if mention_user else ""
     return f"""{STICKY_MARKER}
 ### Erro de Sintaxe JSON
 
@@ -741,7 +745,7 @@ O parser JSON não conseguiu ler o arquivo:
 1. Verifique se há vírgulas extras, aspas abertas ou chaves desbalanceadas.
 2. Valide localmente com `python3 -m json.tool {file_path}` ou um linter JSON.
 3. Suba um novo commit na branch para atualizar o PR.
-"""
+{mention_line}"""
 
 
 def update_provenance_file(provenance_path, doi_summary, records, schema_valid, raw_data_sha256=None, file_path=None):
@@ -842,6 +846,7 @@ def main():
     parser.add_argument("--output-json", help="Arquivo para salvar o resultado estruturado em JSON")
     parser.add_argument("--output-md", help="Arquivo para salvar o relatório em Markdown")
     parser.add_argument("--output-review", help="Arquivo JSON de revisão para o GitHub PR Review API")
+    parser.add_argument("--mention", default=os.getenv("CRONA_MENTION_USER", "GabrielBaiano"), help="Usuário GitHub para marcar nos relatórios")
     parser.add_argument("--update-provenance", action="store_true", help="Atualiza provenance.json")
 
     args = parser.parse_args()
@@ -870,7 +875,7 @@ def main():
         # NÍVEL 1: ERRO FATAL DE SINTAXE
         err_msg = f"JSONDecodeError: {jde.msg} na linha {jde.lineno}, coluna {jde.colno}"
         print(f"🚨 ERRO FATAL: {err_msg}")
-        fatal_md = generate_fatal_error_report(args.file, err_msg)
+        fatal_md = generate_fatal_error_report(args.file, err_msg, mention_user=args.mention)
         
         if args.output_md:
             with open(args.output_md, "w", encoding="utf-8") as f:
@@ -932,7 +937,7 @@ def main():
         review_event = "REQUEST_CHANGES"  # NÍVEL 2: RESSALVAS / BLOQUEIO ATÉ AJUSTE DE SCHEMA
 
     # RELATÓRIO MARKDOWN STICKY
-    md_content = generate_pr_markdown_report(schema_status, doi_summary, args.file, maturity_score=maturity_score)
+    md_content = generate_pr_markdown_report(schema_status, doi_summary, args.file, maturity_score=maturity_score, mention_user=args.mention)
 
     if args.output_md:
         with open(args.output_md, "w", encoding="utf-8") as f:
