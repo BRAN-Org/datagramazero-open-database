@@ -158,9 +158,18 @@ jobs:
               core.setFailed("Inconsistências no dataset ou violação de schema detectadas pela CRONA.");
             }
 
-      # 2. Recompilação de Formatos Derivados, Hashes e Trust Score no Push na Main
-      - name: Compilar Dataset e Atualizar Hashes (Push / Dispatch)
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+      # 2. Validação na Main (somente leitura) e Recompilação Manual (workflow_dispatch)
+      - name: Auditar Integridade e Índice de Maturidade (Push na Main)
+        if: github.event_name == 'push'
+        run: |
+          python3 scripts/crona_audit_engine.py \
+            --file "${{ steps.find-data.outputs.target_file }}" \
+            --schema schemas/article.v1.schema.json \
+            --provenance provenance.json \
+            --skip-network
+
+      - name: Compilar Dataset e Atualizar Proveniência (Dispatch)
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python3 scripts/build_dataset.py "${{ steps.find-data.outputs.target_file }}"
           python3 scripts/crona_audit_engine.py \
@@ -171,7 +180,7 @@ jobs:
             --update-provenance || true
 
       - name: Comitar Proveniência Atualizada
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
