@@ -426,10 +426,13 @@ def audit_research_readiness(records, data_file_path=None):
             "bad_encoding_count": 0,
             "format_parity_ok": True,
             "fts5_ok": True,
+            "authors_coverage_rate": 1.0,
             "pdf_coverage_rate": 1.0,
             "url_or_pdf_coverage_rate": 1.0,
             "abstract_coverage_rate": 1.0,
+            "keywords_coverage_rate": 1.0,
             "missing_abstract_count": 0,
+            "missing_keywords_count": 0,
             "title_rate": 1.0,
             "authors_rate": 1.0,
             "year_rate": 1.0,
@@ -442,6 +445,7 @@ def audit_research_readiness(records, data_file_path=None):
     authors_ok = 0
     year_ok = 0
     abstract_ok = 0
+    keywords_ok = 0
     pdf_ok = 0
     url_or_pdf_ok = 0
     bad_encoding = 0
@@ -474,6 +478,12 @@ def audit_research_readiness(records, data_file_path=None):
         abstract = r.get("abstract")
         if abstract and isinstance(abstract, str) and abstract.strip() and abstract.strip().upper() not in ("N/A", "NONE", "NULL"):
             abstract_ok += 1
+
+        kws = r.get("keywords")
+        if isinstance(kws, list) and any(str(k).strip() for k in kws):
+            keywords_ok += 1
+        elif isinstance(kws, str) and kws.strip() and kws.strip().upper() not in ("N/A", "NONE", "NULL"):
+            keywords_ok += 1
 
         has_pdf = bool(r.get("pdf_url") or r.get("source_file"))
         if has_pdf:
@@ -514,10 +524,13 @@ def audit_research_readiness(records, data_file_path=None):
         "bad_encoding_count": bad_encoding,
         "format_parity_ok": format_parity_ok,
         "fts5_ok": fts5_ok,
+        "authors_coverage_rate": round(authors_ok / total, 4),
         "pdf_coverage_rate": round(pdf_ok / total, 4),
         "url_or_pdf_coverage_rate": round(url_or_pdf_ok / total, 4),
         "abstract_coverage_rate": round(abstract_ok / total, 4),
+        "keywords_coverage_rate": round(keywords_ok / total, 4),
         "missing_abstract_count": total - abstract_ok,
+        "missing_keywords_count": total - keywords_ok,
         "title_rate": round(title_ok / total, 4),
         "authors_rate": round(authors_ok / total, 4),
         "year_rate": round(year_ok / total, 4),
@@ -525,13 +538,13 @@ def audit_research_readiness(records, data_file_path=None):
     }
 
 
-def calculate_maturity_score(records, prov, schema_valid, doi_summary, has_sha256=True, data_file_path=None):
+def evaluate_dataset_status(records, prov, schema_valid, doi_summary, has_sha256=True, data_file_path=None):
     """
-    Calcula o Índice de Maturidade BRAN (0-100) e a Zona de Cor oficial:
-      - GREEN  (90-100): Completo e Auditado
-      - YELLOW (70-89):  Validado (Cobertura Parcial)
-      - ORANGE (50-69):  Em Curadoria / Acervo Fragmentado
-      - RED    (0-49):   Bruto / Erro Estrutural
+    Avalia o status objetivo do acervo em 3 níveis operacionais (+ erro estrutural):
+      - GREEN  (COMPLETO):        Integridade OK + série histórica completa + auditado
+      - YELLOW (PARCIAL):         Integridade OK + cobertura histórica parcial
+      - ORANGE (EM_CURADORIA):    Integridade OK + revisão ativa de metadados (curation_stage=IN_CURATION)
+      - RED    (ERRO_ESTRUTURAL): Falha de schema, IDs duplicados, UTF-8, paridade ou estágio RAW
     """
     prov = prov or {}
     temporal = prov.get("temporal_coverage") or {}
@@ -547,70 +560,27 @@ def calculate_maturity_score(records, prov, schema_valid, doi_summary, has_sha25
 
     diag = audit_research_readiness(records, data_file_path=data_file_path)
 
-    # 1. Validade Estrutural & Unicidade (25 pts)
     structural_ok = schema_valid and diag["duplicate_ids_count"] == 0 and diag["bad_encoding_count"] == 0
-    dim_schema = 25.0 if structural_ok else 0.0
+    parity_ok = (not diag["formats_checked"]) or (diag["format_parity_ok"] and diag["fts5_ok"])
+    integrity_ok = structural_ok and parity_ok and bool(has_sha256)
 
-    # 2. Paridade Multi-Formato (JSON/CSV/SQLite FTS5) & Checksums SHA-256 (10 pts)
-    dim_parity = 6.0 if (diag["format_parity_ok"] and diag["fts5_ok"]) else 0.0
-    dim_sha = 4.0 if has_sha256 else 0.0
-    dim_formats = round(dim_parity + dim_sha, 1)
-
-    # 3. Rastreabilidade & Acesso à Fonte/PDF (20 pts)
-    global_id_rate = doi_summary.get("global_id_rate", 1.0)
-    dim_traceability = round(10.0 * global_id_rate + 10.0 * diag["url_or_pdf_coverage_rate"], 1)
-
-    # 4. Preenchimento Bibliográfico Essencial (15 pts: Título 5, Autoria 5, Ano 5)
-    dim_bibliographic = round(
-        5.0 * diag["title_rate"] + 5.0 * diag["authors_rate"] + 5.0 * diag["year_rate"], 1
-    )
-
-    # 5. Cobertura Histórica das Edições (30 pts)
-    dim_coverage = round(coverage_ratio * 30.0, 1)
-
-    raw_score = round(dim_schema + dim_formats + dim_traceability + dim_bibliographic + dim_coverage, 1)
-    capped_score = raw_score
-    caps_applied = []
-
-    if not structural_ok or (diag["formats_checked"] and not diag["format_parity_ok"]):
-        capped_score = min(capped_score, 49.0)
-        if not schema_valid:
-            caps_applied.append("Falha na validação de schema JSON (teto 49)")
-        if diag["duplicate_ids_count"] > 0:
-            caps_applied.append(f"{diag['duplicate_ids_count']} IDs duplicados detectados (teto 49)")
-        if diag["bad_encoding_count"] > 0:
-            caps_applied.append(f"{diag['bad_encoding_count']} registros com falha UTF-8 (teto 49)")
-        if diag["formats_checked"] and not diag["format_parity_ok"]:
-            caps_applied.append("Divergência entre JSON, CSV e SQLite/FTS5 (teto 49)")
-
-    if prov.get("curation_stage") == "RAW":
-        capped_score = min(capped_score, 49.0)
-        caps_applied.append("Base em estágio bruto (RAW, teto 49)")
-    elif prov.get("curation_stage") == "IN_CURATION":
-        in_curation_cap = max(50.0, round(69.0 - (15.0 - dim_bibliographic), 1))
-        capped_score = min(capped_score, in_curation_cap)
-        caps_applied.append("Base em revisão ativa de metadados (IN_CURATION, faixa laranja)")
-    elif coverage_ratio < 0.60:
-        capped_score = min(capped_score, 68.0)
-        caps_applied.append(f"Cobertura histórica fragmentada ({coverage_ratio*100:.1f}% < 60%, teto 68)")
-    elif coverage_ratio < 0.95:
-        capped_score = min(capped_score, 85.0)
-        caps_applied.append(f"Cobertura histórica parcial ({coverage_ratio*100:.1f}% < 95%, teto 85)")
-
-    final_score = int(round(capped_score))
-
-    if final_score >= 90:
-        zone = "GREEN"
-        label = "Completo e Auditado"
-    elif final_score >= 70:
-        zone = "YELLOW"
-        label = "Validado (Cobertura Parcial)"
-    elif final_score >= 50:
-        zone = "ORANGE"
-        label = "Em Curadoria" if prov.get("curation_stage") == "IN_CURATION" else "Acervo Fragmentado"
-    else:
+    curation_stage = prov.get("curation_stage", "AUDITED")
+    if not integrity_ok or curation_stage == "RAW":
         zone = "RED"
-        label = "Bruto / Erro Estrutural"
+        status = "ERRO_ESTRUTURAL" if not integrity_ok else "BRUTO"
+        label = "Erro estrutural" if not integrity_ok else "Bruto"
+    elif curation_stage == "IN_CURATION":
+        zone = "ORANGE"
+        status = "EM_CURADORIA"
+        label = "Em curadoria"
+    elif coverage_ratio < 0.9999:
+        zone = "YELLOW"
+        status = "PARCIAL"
+        label = "Parcial"
+    else:
+        zone = "GREEN"
+        status = "COMPLETO"
+        label = "Completo"
 
     diagnostics = {
         "duplicate_ids_count": diag["duplicate_ids_count"],
@@ -618,30 +588,24 @@ def calculate_maturity_score(records, prov, schema_valid, doi_summary, has_sha25
         "bad_encoding_count": diag["bad_encoding_count"],
         "format_parity_ok": diag["format_parity_ok"],
         "fts5_ok": diag["fts5_ok"],
+        "authors_coverage_rate": diag["authors_coverage_rate"],
+        "abstract_coverage_rate": diag["abstract_coverage_rate"],
+        "keywords_coverage_rate": diag["keywords_coverage_rate"],
         "pdf_coverage_rate": diag["pdf_coverage_rate"],
         "url_or_pdf_coverage_rate": diag["url_or_pdf_coverage_rate"],
-        "abstract_coverage_rate": diag["abstract_coverage_rate"],
     }
 
-    maturity = {
-        "score": final_score,
-        "raw_score": raw_score,
-        "zone": zone,
+    dataset_status = {
+        "status": status,
         "label": label,
-        "breakdown": {
-            "schema_and_uniqueness": dim_schema,
-            "format_parity_and_hashes": dim_formats,
-            "traceability_and_access": dim_traceability,
-            "bibliographic_completeness": dim_bibliographic,
-            "historical_coverage": dim_coverage,
-        },
-        "caps_applied": caps_applied,
+        "zone": zone,
+        "integrity_ok": integrity_ok,
         "calculated_at": datetime.now(timezone.utc).isoformat(),
     }
-    return maturity, diagnostics, diag["missing_abstract_count"]
+    return dataset_status, diagnostics, diag["missing_abstract_count"]
 
 
-def generate_pr_markdown_report(schema_status, doi_summary, file_path, maturity_score=None, mention_user="GabrielBaiano"):
+def generate_pr_markdown_report(schema_status, doi_summary, file_path, dataset_status=None, diagnostics=None, mention_user="GabrielBaiano"):
     """Gera o relatório formatado em Markdown com marcador sticky para o bot CRONA."""
     schema_valid = schema_status["valid"]
     dois_clean = doi_summary["broken_count"] == 0
@@ -673,10 +637,17 @@ def generate_pr_markdown_report(schema_status, doi_summary, file_path, maturity_
         res_rate_str = "`N/A` *(Acervo sem emissão de DOIs globais)*"
 
     zone_icons = {"GREEN": "🟢", "YELLOW": "🟡", "ORANGE": "🟠", "RED": "🔴"}
-    score_line = ""
-    if maturity_score:
-        z_icon = zone_icons.get(maturity_score["zone"], "⚪")
-        score_line = f"**Índice de Maturidade:** {z_icon} **{maturity_score['score']}/100** — {maturity_score['label']}\n"
+    status_line = ""
+    if dataset_status:
+        z_icon = zone_icons.get(dataset_status["zone"], "⚪")
+        status_line = f"**Status do acervo:** {z_icon} **{dataset_status['label']}**"
+        if diagnostics:
+            a_pct = diagnostics.get("authors_coverage_rate", 1.0) * 100
+            r_pct = diagnostics.get("abstract_coverage_rate", 1.0) * 100
+            k_pct = diagnostics.get("keywords_coverage_rate", 1.0) * 100
+            p_pct = diagnostics.get("pdf_coverage_rate", 1.0) * 100
+            status_line += f" · Autores `{a_pct:.1f}%` · Resumos `{r_pct:.1f}%` · Keywords `{k_pct:.1f}%` · PDF `{p_pct:.1f}%`"
+        status_line += "\n"
 
     lines = [
         STICKY_MARKER,
@@ -684,7 +655,7 @@ def generate_pr_markdown_report(schema_status, doi_summary, file_path, maturity_
         f"> *\"{voice_quote}\"*\n",
         f"**Arquivo auditado:** `{file_path}`  ",
         f"**Status da revisão:** {badge}  ",
-        score_line,
+        status_line,
         "| Métrica de Auditoria | Status / Valor | Detalhes |",
         "| :--- | :--- | :--- |",
         f"| **Conformidade Estrutural (Schema JSON)** | {'✅ Válido' if schema_valid else '❌ Inconsistente'} | {schema_status.get('message', '')} |",
@@ -766,7 +737,7 @@ def update_provenance_file(provenance_path, doi_summary, records, schema_valid, 
             prov["checksums"][os.path.basename(file_path)] = raw_data_sha256
 
     has_sha = bool(prov.get("raw_data_sha256"))
-    maturity, diagnostics, missing_abs = calculate_maturity_score(
+    dataset_status, diagnostics, missing_abs = evaluate_dataset_status(
         records, prov, schema_valid, doi_summary, has_sha256=has_sha, data_file_path=file_path
     )
 
@@ -776,30 +747,13 @@ def update_provenance_file(provenance_path, doi_summary, records, schema_valid, 
     prov["global_identification_rate"] = doi_summary.get("global_id_rate", 1.0)
     prov["identifiers_breakdown"] = doi_summary.get("id_counts", {})
     prov["quality_diagnostics"] = diagnostics
-    prov["maturity_score"] = maturity
+    prov["dataset_status"] = dataset_status
+    prov.pop("maturity_score", None)
     prov.pop("trust_score", None)
-    prov["health_level"] = maturity["zone"]
+    prov.pop("score_history", None)
+    prov["health_level"] = dataset_status["zone"]
     prov["last_audit_at"] = now_iso
     prov["last_audited_at"] = now_iso
-
-    # Score history enxuto: registra apenas quando score, zone ou total_records mudam
-    score_history = prov.get("score_history", [])
-    if not isinstance(score_history, list):
-        score_history = []
-    new_score_entry = {
-        "timestamp": now_iso,
-        "score": maturity["score"],
-        "zone": maturity["zone"],
-        "total_records": prov["total_records"]
-    }
-    if (
-        not score_history
-        or score_history[-1].get("score") != new_score_entry["score"]
-        or score_history[-1].get("zone") != new_score_entry["zone"]
-        or score_history[-1].get("total_records") != new_score_entry["total_records"]
-    ):
-        score_history.append(new_score_entry)
-    prov["score_history"] = score_history[-20:]
 
     # Audit history enxuto: evita duplicatas seguidas idênticas e limita a 5 entradas
     audit_history = prov.get("audit_history", [])
@@ -831,8 +785,8 @@ def update_provenance_file(provenance_path, doi_summary, records, schema_valid, 
         json.dump(prov, f, indent=2, ensure_ascii=False)
         f.write("\n")
 
-    print(f"✅ provenance.json atualizado. Maturidade: {maturity['score']}/100 ({maturity['zone']} — {maturity['label']})")
-    return maturity
+    print(f"✅ provenance.json atualizado. Status: {dataset_status['label']} ({dataset_status['zone']})")
+    return dataset_status
 
 
 def main():
@@ -926,7 +880,7 @@ def main():
             prov_data = json.load(pf)
 
     file_hash = calculate_sha256(args.file)
-    maturity_score, _, _ = calculate_maturity_score(
+    dataset_status, diagnostics, _ = evaluate_dataset_status(
         data, prov_data, schema_status["valid"], doi_summary, has_sha256=True, data_file_path=args.file
     )
 
@@ -937,7 +891,10 @@ def main():
         review_event = "REQUEST_CHANGES"  # NÍVEL 2: RESSALVAS / BLOQUEIO ATÉ AJUSTE DE SCHEMA
 
     # RELATÓRIO MARKDOWN STICKY
-    md_content = generate_pr_markdown_report(schema_status, doi_summary, args.file, maturity_score=maturity_score, mention_user=args.mention)
+    md_content = generate_pr_markdown_report(
+        schema_status, doi_summary, args.file,
+        dataset_status=dataset_status, diagnostics=diagnostics, mention_user=args.mention
+    )
 
     if args.output_md:
         with open(args.output_md, "w", encoding="utf-8") as f:
@@ -968,7 +925,8 @@ def main():
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "schema_status": schema_status,
             "doi_summary": doi_summary,
-            "maturity_score": maturity_score,
+            "dataset_status": dataset_status,
+            "quality_diagnostics": diagnostics,
             "review_decision": review_event
         }
         with open(args.output_json, "w", encoding="utf-8") as f:
