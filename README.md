@@ -1,7 +1,7 @@
 # DataGramaZero Open Database
 
 <p align="left">
-  <a href="https://doi.org/10.5281/zenodo.23593504"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.23593504.svg" alt="Zenodo DOI"></a> <a href="#resumo-técnico"><img src="https://img.shields.io/badge/Maturidade-100/100%20%E2%80%A2%20Completo%20e%20Auditado-brightgreen" alt="Maturidade"></a> <img src="https://img.shields.io/badge/Registros-487-blue" alt="Registros"> <a href="LICENSE"><img src="https://img.shields.io/badge/Licen%C3%A7a-CC_BY--NC--SA_4.0-lightgrey" alt="CC BY-NC-SA 4.0"></a>
+  <a href="https://doi.org/10.5281/zenodo.23593504"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.23593504.svg" alt="Zenodo DOI"></a> <a href="#resumo-técnico"><img src="https://img.shields.io/badge/Status-Completo-brightgreen" alt="Status"></a> <img src="https://img.shields.io/badge/Registros-487-blue" alt="Registros"> <a href="LICENSE"><img src="https://img.shields.io/badge/Licen%C3%A7a-CC_BY--NC--SA_4.0-lightgrey" alt="CC BY-NC-SA 4.0"></a>
 </p>
 
 Base bibliométrica completa dos 487 artigos e ensaios publicados na DataGramaZero — Revista de Ciência da Informação (1999–2015), estruturada a partir do acervo do CEDAP/UFRGS e reconciliada com a Base ABCDM (FCI/UnB).
@@ -15,7 +15,8 @@ Base bibliométrica completa dos 487 artigos e ensaios publicados na DataGramaZe
 | **Fonte primária** | Repositório Lume/CEDAP UFRGS (`hdl:20.500.11959/1269`) e Base ABCDM/UnB |
 | **Cobertura** | `1999–2015` — `17/17` edições/anos |
 | **Registros** | `487` artigos (`100.0%` com PDF/arquivo, `99.6%` com resumo) |
-| **Maturidade** | 🟢 **`100/100` — Completo e Auditado** |
+| **Status** | 🟢 **Completo** (`CI: OK`, 0 duplicados, SHA-256 verificado) |
+| **Completude** | Autores `100.0%` · Resumos `99.6%` · Keywords `98.2%` · PDF `100.0%` |
 | **Paridade de formatos** | 100% sincronizado (JSON, CSV e SQLite + FTS5) |
 | **Preservação** | Hash SHA-256 em [`provenance.json`](provenance.json) · Zenodo: [`10.5281/zenodo.23593504`](https://doi.org/10.5281/zenodo.23593504) |
 
